@@ -19,18 +19,21 @@ Working and tested today:
 - a header chain that enforces genesis identity, parent linkage, the profile's proof-of-work limit,
   and proof-of-work itself
 
+Since 0.2.0, `append` also enforces the difficulty retarget rule at every retarget boundary and
+median time past once eleven headers exist (via
+[blood_chain](https://github.com/SamiAhmed7777/blood_chain)).
+
 Not implemented yet (this is why it is not a full node):
 
 - peer-to-peer networking (handshake, `version`/`verack`, `getheaders`/`headers`, `getdata`/`block`)
 - block and transaction download and storage
 - the UTXO set, mempool, and script validation
-- difficulty retarget (which is why `append` refuses any `bits` that differ from the profile limit)
 - chain reorganisation and chainwork comparison
 
 ## Install
 
 ```sh
-blood pkg add github:SamiAhmed7777/blood_daemon@v0.1.0
+blood pkg add github:SamiAhmed7777/blood_daemon@v0.2.0
 ```
 
 ## API

@@ -7,9 +7,11 @@
 /// proof-of-work as headers are appended.
 ///
 /// What it is not yet: peer-to-peer networking, block and transaction
-/// download, the UTXO set, mempool, script validation, or difficulty retarget.
-/// `append` refuses a header whose `bits` differ from the profile's proof-of-work
-/// limit, because retarget rules are per-coin and not implemented here.
+/// download, the UTXO set, mempool, or script validation.
+///
+/// Since 0.2.0 `append` enforces the retarget rule (via `blood_chain`) at
+/// every retarget boundary and the median-time-past rule once eleven headers
+/// are available.
 ///
 /// Pre-alpha and unaudited. It validates headers, not payments.
 namespace blood_daemon
@@ -50,9 +52,15 @@ pub enum Error {
     NotLinked
     /// The header's hash does not meet its own proof-of-work target.
     BadPow
-    /// The header's `bits` differ from the profile's proof-of-work limit, and
-    /// retargeting is not implemented.
+    /// The header's `bits` differ from the consensus-required value: the
+    /// profile's proof-of-work limit mid-period, or the retargeted value at a
+    /// boundary.
     UnexpectedBits { bits: u32 }
+    /// The header's timestamp is not newer than the median time past of the
+    /// previous eleven headers.
+    BadTime { timestamp: u32 }
+    /// Consensus arithmetic failed inside `blood_chain`.
+    ChainRule
 }
 
 /// Bitcoin mainnet.
@@ -138,8 +146,15 @@ pub fn append(mut c: Chain, move h: blood_spv.Header) -> u64 fails { Error } {
         if !blood_spv.links(prev, h) {
             fail Error.NotLinked
         }
-        if h.bits != c.coin.pow_limit_bits {
+        let expected = expected_bits(c, prev)?
+        if h.bits != expected {
             fail Error.UnexpectedBits { bits: h.bits }
+        }
+        if c.headers.len() >= 11u64 {
+            let mtp = median_past(c)
+            if h.timestamp <= mtp {
+                fail Error.BadTime { timestamp: h.timestamp }
+            }
         }
         if !blood_spv.check_pow(h) {
             fail Error.BadPow
@@ -147,4 +162,31 @@ pub fn append(mut c: Chain, move h: blood_spv.Header) -> u64 fails { Error } {
     }
     c.headers.push(move h)
     c.headers.len()
+}
+
+/// The `bits` value consensus requires for the next header: the profile's
+/// proof-of-work limit mid-period, or the retargeted value at a boundary.
+fn expected_bits(c: Chain, prev: blood_spv.Header) -> u32 fails { Error } {
+    let height = c.headers.len()
+    let interval = c.coin.retarget_interval
+    if height % interval == 0u64 {
+        let first = c.headers[height - interval]
+        let nb = blood_chain.next_bits(first.timestamp, prev.timestamp, prev.bits,
+                                       c.coin.pow_limit_bits, c.coin.target_spacing,
+                                       interval) ?? fail Error.ChainRule
+        nb
+    } else {
+        prev.bits
+    }
+}
+
+/// Median time past over the last eleven headers.
+fn median_past(c: Chain) -> u64 {
+    let n = c.headers.len()
+    let take = if n < 11u64 { n } else { 11u64 }
+    let times: Vec<u64> = Vec.with_capacity(take)
+    for i in (n - take)..n {
+        times.push(c.headers[i].timestamp.to_u64())
+    }
+    blood_chain.median_time(times)
 }

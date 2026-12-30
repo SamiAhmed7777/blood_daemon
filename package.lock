@@ -1,6 +1,15 @@
 Lock {
   deps: [
     LockedDep {
+      name: "blood_chain"
+      url: "https://github.com/SamiAhmed7777/blood_chain.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "97f1d98523816d9d31f2f38a259aaa9cc9828645"
+      hash: "blake3:4f411a98a54b15ed37fa63c4eed349d18b55e7adb5883cad06f37594da6317a6"
+      deps: ["blood_spv", "uint"]
+    }
+    LockedDep {
       name: "blood_spv"
       url: "https://github.com/SamiAhmed7777/blood_spv.git"
       version: "0.1.0"

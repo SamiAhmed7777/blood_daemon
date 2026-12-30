@@ -101,7 +101,7 @@ test "bits that differ from the profile limit are refused" {
     let altered = header(BTC_1)?
     altered.bits = 0x1d00fffeu32
     let refused = try { append(mut c, move altered)?; false }
-        catch { Error.UnexpectedBits { bits } => bits == 0x1d00fffeu32, Error.NotLinked => false, Error.BadGenesis { .. } => false, Error.BadPow => false }
+        catch { Error.UnexpectedBits { bits } => bits == 0x1d00fffeu32, Error.NotLinked => false, Error.BadGenesis { .. } => false, Error.BadPow => false, Error.BadTime { .. } => false, Error.ChainRule => false }
     assert refused
     assert height(c) == 1u64
 }
@@ -114,7 +114,7 @@ test "a header whose proof-of-work misses the target is refused" {
     let altered = header(BTC_1)?
     altered.nonce = altered.nonce + 1u32
     let refused = try { append(mut c, move altered)?; false }
-        catch { Error.BadPow => true, Error.NotLinked => false, Error.BadGenesis { .. } => false, Error.UnexpectedBits { .. } => false }
+        catch { Error.BadPow => true, Error.NotLinked => false, Error.BadGenesis { .. } => false, Error.UnexpectedBits { .. } => false, Error.BadTime { .. } => false, Error.ChainRule => false }
     assert refused
     assert height(c) == 1u64
 }
