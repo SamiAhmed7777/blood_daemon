@@ -1,0 +1,150 @@
+/// A profile-driven chain core: one set of code, one `Coin` profile per chain.
+///
+/// The daemon is meant to be a single binary that runs for any coin it is given
+/// a profile for. This package is its verifiable core — the coin profile type,
+/// two profiles whose constants come from the chains' own genesis headers, and
+/// a header chain that enforces genesis identity, parent linkage and
+/// proof-of-work as headers are appended.
+///
+/// What it is not yet: peer-to-peer networking, block and transaction
+/// download, the UTXO set, mempool, script validation, or difficulty retarget.
+/// `append` refuses a header whose `bits` differ from the profile's proof-of-work
+/// limit, because retarget rules are per-coin and not implemented here.
+///
+/// Pre-alpha and unaudited. It validates headers, not payments.
+namespace blood_daemon
+
+/// The parameters that make one chain distinct from another.
+@derive(Eq, Show)
+pub struct Coin {
+    /// Human name, e.g. `"Bitcoin"`.
+    name: str
+    /// Ticker symbol, e.g. `"BTC"`.
+    ticker: str
+    /// Default peer-to-peer listening port.
+    p2p_port: u64
+    /// Legacy address version byte (P2PKH).
+    p2pkh_version: u8
+    /// Script-hash address version byte (P2SH).
+    p2sh_version: u8
+    /// Wallet-import-format version byte.
+    wif_version: u8
+    /// The genesis block hash as explorers print it (display order, lowercase hex).
+    genesis_hash: str
+    /// The compact `bits` value of the genesis block, which is also the chain's
+    /// proof-of-work limit.
+    pow_limit_bits: u32
+    /// Seconds between blocks the chain aims for.
+    target_spacing: u64
+    /// Blocks between difficulty adjustments.
+    retarget_interval: u64
+}
+
+/// A chain-level failure while appending a header. Not `Copy`: `BadGenesis`
+/// carries the offending hash as text.
+@derive(Eq, Show)
+pub enum Error {
+    /// The first header appended was not this coin's genesis block.
+    BadGenesis { got: str }
+    /// The header does not name the current tip as its parent.
+    NotLinked
+    /// The header's hash does not meet its own proof-of-work target.
+    BadPow
+    /// The header's `bits` differ from the profile's proof-of-work limit, and
+    /// retargeting is not implemented.
+    UnexpectedBits { bits: u32 }
+}
+
+/// Bitcoin mainnet.
+pub fn bitcoin() -> Coin {
+    Coin {
+        name: "Bitcoin",
+        ticker: "BTC",
+        p2p_port: 8333u64,
+        p2pkh_version: 0u8,
+        p2sh_version: 5u8,
+        wif_version: 128u8,
+        genesis_hash: "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+        pow_limit_bits: 0x1d00ffffu32,
+        target_spacing: 600u64,
+        retarget_interval: 2016u64,
+    }
+}
+
+/// Litecoin mainnet. Its genesis header carries `bits` 0x1e0ffff0 and hashes to
+/// `12a765e31ffd4059bada1e25190f6e98c99d9714d334efa41a195a7e7e04bfe2`.
+pub fn litecoin() -> Coin {
+    Coin {
+        name: "Litecoin",
+        ticker: "LTC",
+        p2p_port: 9333u64,
+        p2pkh_version: 48u8,
+        p2sh_version: 50u8,
+        wif_version: 176u8,
+        genesis_hash: "12a765e31ffd4059bada1e25190f6e98c99d9714d334efa41a195a7e7e04bfe2",
+        pow_limit_bits: 0x1e0ffff0u32,
+        target_spacing: 150u64,
+        retarget_interval: 2016u64,
+    }
+}
+
+/// A header chain for one coin: the genesis header plus every accepted header
+/// after it, in order.
+pub struct Chain {
+    coin: Coin
+    headers: Vec<blood_spv.Header>
+}
+
+/// An empty chain for `coin`.
+pub fn new_chain(move coin: Coin) -> Chain {
+    Chain { coin: coin, headers: Vec.with_capacity(64) }
+}
+
+/// Number of headers held.
+pub fn height(c: Chain) -> u64 {
+    c.headers.len()
+}
+
+/// The most recent accepted header, or `.None` on an empty chain.
+pub fn tip(c: Chain) -> Option<blood_spv.Header> {
+    if c.headers.len() == 0u64 {
+        .None
+    } else {
+        .Some(c.headers[c.headers.len() - 1u64])
+    }
+}
+
+/// The coin this chain was opened for.
+pub fn coin(c: Chain) -> Coin {
+    c.coin.clone()
+}
+
+/// Validate `h` against the chain and append it.
+///
+/// The first header must be the profile's genesis block. It is trusted by
+/// hash: Litecoin's genesis hash does not meet its own stated target, so
+/// proof-of-work is enforced only from height 1, exactly as full nodes treat a
+/// hardcoded genesis. Every later header must name the current tip as its
+/// parent, carry the profile's proof-of-work limit in `bits`, and meet its own
+/// target. Returns the new height on success.
+pub fn append(mut c: Chain, move h: blood_spv.Header) -> u64 fails { Error } {
+    if c.headers.len() == 0u64 {
+        let got = blood_spv.hash_hex(h)
+        if got != c.coin.genesis_hash {
+            fail Error.BadGenesis { got: got }
+        }
+    } else {
+        let prev = c.headers[c.headers.len() - 1u64]
+        if !blood_spv.links(prev, h) {
+            fail Error.NotLinked
+        }
+        if h.bits != c.coin.pow_limit_bits {
+            fail Error.UnexpectedBits { bits: h.bits }
+        }
+        if !blood_spv.check_pow(h) {
+            fail Error.BadPow
+        }
+    }
+    c.headers.push(move h)
+    c.headers.len()
+}

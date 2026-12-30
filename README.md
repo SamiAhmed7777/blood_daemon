@@ -1,0 +1,89 @@
+# blood_daemon
+
+A profile-driven chain core: one set of code, one `Coin` profile per chain — the foundation for a
+single daemon that runs for any coin it is given a profile for.
+
+The idea is that the daemon is not forked per chain. A `Coin` profile carries the constants that
+make a chain distinct (genesis hash, proof-of-work limit, address version bytes, ports, block
+spacing, retarget interval), and the same code runs against any profile. Adding a coin means adding
+a profile and its tests, not a fork.
+
+## Status: honest scope
+
+This package is the **verifiable core**, not a full node yet.
+
+Working and tested today:
+
+- `Coin` profiles for Bitcoin and Litecoin mainnet, with constants checked against the chains' own
+  genesis headers
+- a header chain that enforces genesis identity, parent linkage, the profile's proof-of-work limit,
+  and proof-of-work itself
+
+Not implemented yet (this is why it is not a full node):
+
+- peer-to-peer networking (handshake, `version`/`verack`, `getheaders`/`headers`, `getdata`/`block`)
+- block and transaction download and storage
+- the UTXO set, mempool, and script validation
+- difficulty retarget (which is why `append` refuses any `bits` that differ from the profile limit)
+- chain reorganisation and chainwork comparison
+
+## Install
+
+```sh
+blood pkg add github:SamiAhmed7777/blood_daemon@v0.1.0
+```
+
+## API
+
+```blood
+blood_daemon.bitcoin() -> Coin
+blood_daemon.litecoin() -> Coin
+
+blood_daemon.new_chain(move coin: Coin) -> Chain
+blood_daemon.append(mut c: Chain, move h: blood_spv.Header) -> u64 fails { Error }
+blood_daemon.height(c: Chain) -> u64
+blood_daemon.tip(c: Chain) -> Option<blood_spv.Header>
+blood_daemon.coin(c: Chain) -> Coin
+
+pub struct Coin { name, ticker, p2p_port, p2pkh_version, p2sh_version, wif_version,
+                  genesis_hash, pow_limit_bits, target_spacing, retarget_interval }
+pub enum Error { BadGenesis { got: str }, NotLinked, BadPow, UnexpectedBits { bits: u32 } }
+```
+
+## Tests
+
+```sh
+blood test    # 9 passed, 0 failed
+blood check   # ok
+blood lint    # 0 findings
+```
+
+Real mainnet data:
+
+- Bitcoin chain: genesis → block 1 → block 2 appended and linked, tip hashes to
+  `000000006a625f06636b8bb6ac7b960a8d03705d1ace08b1a19da3fdcc99ddbd`.
+- Litecoin genesis accepted by hash. **Its hash does not meet the target its own `bits` field
+  encodes** — Litecoin's genesis is trusted, not mined — so the test asserts `check_pow` is false
+  and that `append` still accepts it. Bitcoin's genesis does meet its target. That difference is
+  why genesis is validated by hash and proof-of-work starts at height 1.
+- Refusals: a genesis from the wrong chain (`.BadGenesis` with the offending hash), a header that
+  skips its parent (`.NotLinked`), a repeated header (`.NotLinked`), a header with different
+  `bits` (`.UnexpectedBits`), and a header whose nonce no longer meets the target (`.BadPow`).
+  Each refusal leaves the chain height unchanged.
+
+## Limits
+
+- Pre-alpha and unaudited. It validates headers, not payments.
+- Two coins are profiled. Neither Litecoin's legacy P2SH byte (5) nor any testnet/regtest profile
+  is covered yet; `p2sh_version` is 50 for Litecoin, which is its modern P2SH byte.
+- Retargeting is not implemented, so the chain will only accept headers at the proof-of-work limit.
+  Any chain past its first difficulty adjustment is out of scope for now.
+
+## Related
+
+- [blood_spv](https://github.com/SamiAhmed7777/blood_spv) — header, PoW target and merkle proof
+  primitives this package builds on
+- [blood_base58](https://github.com/SamiAhmed7777/blood_base58) — address encoding
+- [blood_ripemd160](https://github.com/SamiAhmed7777/blood_ripemd160) — `hash160` for address payloads
+
+MIT licensed.

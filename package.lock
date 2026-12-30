@@ -1,0 +1,22 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "blood_spv"
+      url: "https://github.com/SamiAhmed7777/blood_spv.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "04002de12c6fc66f7126230258704e355481b4c4"
+      hash: "blake3:72dac5e2084c1e4b66aaccba0342ff47b50e488d9961d4c50a9bf3620505e6f1"
+      deps: ["uint"]
+    }
+    LockedDep {
+      name: "uint"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.27"
+      commit: "635fdfc3b31d20361847ba01d5da6d3fd8193937"
+      hash: "blake3:7e427a655118085198682a0b67a27ba5e3d167bf8d13ba95a38f94f113ab126e"
+      path: "pkg/uint"
+    }
+  ]
+}

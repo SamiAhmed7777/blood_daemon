@@ -1,0 +1,120 @@
+/// Conformance tests against real Bitcoin and Litecoin mainnet headers.
+///
+/// Run: `blood test`
+namespace blood_daemon
+
+fn header(hex: str) -> blood_spv.Header fails { std.Malformed, blood_spv.Error } {
+    blood_spv.parse_header(std.enc.hex_decode_vec(hex)?)?
+}
+
+const BTC_GENESIS: str = "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c"
+const BTC_1: str = "010000006fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000982051fd1e4ba744bbbe680e1fee14677ba1a3c3540bf7b1cdb606e857233e0e61bc6649ffff001d01e36299"
+const BTC_2: str = "010000004860eb18bf1b1620e37e9490fc8a427514416fd75159ab86688e9a8300000000d5fdcc541e25de1c7a5addedf24858b8bb665c9f36ef744ee42c316022c90f9bb0bc6649ffff001d08d2bd61"
+const LTC_GENESIS: str = "010000000000000000000000000000000000000000000000000000000000000000000000d9ced4ed1130f7b7faad9be25323ffafa33232a17c3edf6cfd97bee6bafbdd97b9aa8e4ef0ff0f1ecd513f7c"
+
+test "bitcoin profile carries its mainnet constants" {
+    let c = bitcoin()
+    assert c.name == "Bitcoin"
+    assert c.ticker == "BTC"
+    assert c.p2p_port == 8333u64
+    assert c.p2pkh_version == 0u8
+    assert c.p2sh_version == 5u8
+    assert c.wif_version == 128u8
+    assert c.genesis_hash == "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+    assert c.pow_limit_bits == 0x1d00ffffu32
+    assert c.target_spacing == 600u64
+    assert c.retarget_interval == 2016u64
+}
+
+test "litecoin profile carries its mainnet constants" {
+    let c = litecoin()
+    assert c.name == "Litecoin"
+    assert c.ticker == "LTC"
+    assert c.p2p_port == 9333u64
+    assert c.p2pkh_version == 48u8
+    assert c.p2sh_version == 50u8
+    assert c.wif_version == 176u8
+    assert c.genesis_hash == "12a765e31ffd4059bada1e25190f6e98c99d9714d334efa41a195a7e7e04bfe2"
+    assert c.pow_limit_bits == 0x1e0ffff0u32
+    assert c.target_spacing == 150u64
+    assert c.retarget_interval == 2016u64
+}
+
+test "bitcoin headers chain from genesis through block 2" {
+    let c = new_chain(move bitcoin())
+    assert height(c) == 0u64
+    assert tip(c) == .None
+    assert append(mut c, move header(BTC_GENESIS)?)? == 1u64
+    assert append(mut c, move header(BTC_1)?)? == 2u64
+    assert append(mut c, move header(BTC_2)?)? == 3u64
+    assert height(c) == 3u64
+    let t = tip(c) ?? header(BTC_GENESIS)?
+    assert blood_spv.hash_hex(t) == "000000006a625f06636b8bb6ac7b960a8d03705d1ace08b1a19da3fdcc99ddbd"
+    assert coin(c).ticker == "BTC"
+}
+
+test "litecoin genesis is accepted by hash even though it misses its stated target" {
+    // Litecoin's genesis hash starts with 12a765, above the target that its own
+    // bits field (0x1e0ffff0) encodes: it is trusted, not mined. Full nodes
+    // special-case this, and so does append.
+    let g = header(LTC_GENESIS)?
+    assert !blood_spv.check_pow(g)
+    let c = new_chain(move litecoin())
+    assert append(mut c, move g)? == 1u64
+    assert height(c) == 1u64
+}
+
+test "a genesis from the wrong chain is refused" {
+    let c = new_chain(move bitcoin())
+    let wrong = try { append(mut c, move header(LTC_GENESIS)?)?; false }
+        catch { Error.BadGenesis { got } => got == "12a765e31ffd4059bada1e25190f6e98c99d9714d334efa41a195a7e7e04bfe2",
+                Error.NotLinked => false, Error.BadPow => false, Error.UnexpectedBits { .. } => false, _ => ? }
+    assert wrong
+    assert height(c) == 0u64
+}
+
+test "a header that does not name the tip as parent is refused" {
+    let c = new_chain(move bitcoin())
+    assert append(mut c, move header(BTC_GENESIS)?)? == 1u64
+    // Block 2 cannot follow genesis: block 1 is missing.
+    let skipped = try { append(mut c, move header(BTC_2)?)?; false }
+        catch { Error.NotLinked => true, Error.BadGenesis { .. } => false, Error.BadPow => false, Error.UnexpectedBits { .. } => false, _ => ? }
+    assert skipped
+    assert height(c) == 1u64
+}
+
+test "a repeated header is refused" {
+    let c = new_chain(move bitcoin())
+    assert append(mut c, move header(BTC_GENESIS)?)? == 1u64
+    assert append(mut c, move header(BTC_1)?)? == 2u64
+    let dup = try { append(mut c, move header(BTC_1)?)?; false }
+        catch { Error.NotLinked => true, Error.BadGenesis { .. } => false, Error.BadPow => false, Error.UnexpectedBits { .. } => false, _ => ? }
+    assert dup
+    assert height(c) == 2u64
+}
+
+test "bits that differ from the profile limit are refused" {
+    let c = new_chain(move bitcoin())
+    assert append(mut c, move header(BTC_GENESIS)?)? == 1u64
+    // Block 1 with its bits field altered: retargeting is not implemented, so
+    // the header is refused before its proof-of-work is even checked.
+    let altered = header(BTC_1)?
+    altered.bits = 0x1d00fffeu32
+    let refused = try { append(mut c, move altered)?; false }
+        catch { Error.UnexpectedBits { bits } => bits == 0x1d00fffeu32, Error.NotLinked => false, Error.BadGenesis { .. } => false, Error.BadPow => false }
+    assert refused
+    assert height(c) == 1u64
+}
+
+test "a header whose proof-of-work misses the target is refused" {
+    let c = new_chain(move bitcoin())
+    assert append(mut c, move header(BTC_GENESIS)?)? == 1u64
+    // Block 1 with a different nonce: still linked, still the right bits, but
+    // the hash no longer meets the target.
+    let altered = header(BTC_1)?
+    altered.nonce = altered.nonce + 1u32
+    let refused = try { append(mut c, move altered)?; false }
+        catch { Error.BadPow => true, Error.NotLinked => false, Error.BadGenesis { .. } => false, Error.UnexpectedBits { .. } => false }
+    assert refused
+    assert height(c) == 1u64
+}
