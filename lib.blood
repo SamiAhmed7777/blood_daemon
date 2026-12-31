@@ -10,8 +10,8 @@
 /// download, the UTXO set, mempool, or script validation.
 ///
 /// Since 0.2.0 `append` enforces the retarget rule (via `blood_chain`) at
-/// every retarget boundary and the median-time-past rule once eleven headers
-/// are available.
+/// every retarget boundary and median time past over up to eleven headers.
+/// Only the exact Bitcoin mainnet profile has a supported post-genesis engine.
 ///
 /// Pre-alpha and unaudited. It validates headers, not payments.
 namespace blood_daemon
@@ -61,6 +61,8 @@ pub enum Error {
     BadTime { timestamp: u32 }
     /// Consensus arithmetic failed inside `blood_chain`.
     ChainRule
+    /// No implemented consensus engine for this exact profile.
+    UnsupportedConsensus
 }
 
 /// Bitcoin mainnet.
@@ -103,6 +105,12 @@ pub struct Chain {
     headers: Vec<blood_spv.Header>
 }
 
+/// Post-genesis validation is deliberately restricted to the exact implemented
+/// parameter set; a matching ticker or genesis alone is not sufficient.
+pub fn supports_header_validation(c: Coin) -> bool {
+    c == bitcoin()
+}
+
 /// An empty chain for `coin`.
 pub fn new_chain(move coin: Coin) -> Chain {
     Chain { coin: coin, headers: Vec.with_capacity(64) }
@@ -129,12 +137,14 @@ pub fn coin(c: Chain) -> Coin {
 
 /// Validate `h` against the chain and append it.
 ///
-/// The first header must be the profile's genesis block. It is trusted by
-/// hash: Litecoin's genesis hash does not meet its own stated target, so
-/// proof-of-work is enforced only from height 1, exactly as full nodes treat a
-/// hardcoded genesis. Every later header must name the current tip as its
-/// parent, carry the profile's proof-of-work limit in `bits`, and meet its own
-/// target. Returns the new height on success.
+/// The first header must match the profile's configured genesis ID.
+/// Genesis matching is an identity check, not proof-of-work validation.
+/// Litecoin uses Scrypt for proof-of-work, not its SHA256d block ID.
+/// Every later header must name the current tip as its
+/// parent, carry the consensus-required `bits`, and meet its own target.
+/// Only the exact Bitcoin mainnet profile is supported beyond genesis;
+/// no SHA256d fallback is allowed for Litecoin, MAZA, or custom profiles.
+/// Returns the new header count on success.
 pub fn append(mut c: Chain, move h: blood_spv.Header) -> u64 fails { Error } {
     if c.headers.len() == 0u64 {
         let got = blood_spv.hash_hex(h)
@@ -142,6 +152,9 @@ pub fn append(mut c: Chain, move h: blood_spv.Header) -> u64 fails { Error } {
             fail Error.BadGenesis { got: got }
         }
     } else {
+        if !supports_header_validation(c.coin) {
+            fail Error.UnsupportedConsensus
+        }
         let prev = c.headers[c.headers.len() - 1u64]
         if !blood_spv.links(prev, h) {
             fail Error.NotLinked
@@ -150,11 +163,9 @@ pub fn append(mut c: Chain, move h: blood_spv.Header) -> u64 fails { Error } {
         if h.bits != expected {
             fail Error.UnexpectedBits { bits: h.bits }
         }
-        if c.headers.len() >= 11u64 {
-            let mtp = median_past(c)
-            if h.timestamp <= mtp {
-                fail Error.BadTime { timestamp: h.timestamp }
-            }
+        let mtp = median_past(c)
+        if h.timestamp.to_u64() <= mtp {
+            fail Error.BadTime { timestamp: h.timestamp }
         }
         if !blood_spv.check_pow(h) {
             fail Error.BadPow
@@ -164,8 +175,8 @@ pub fn append(mut c: Chain, move h: blood_spv.Header) -> u64 fails { Error } {
     c.headers.len()
 }
 
-/// The `bits` value consensus requires for the next header: the profile's
-/// proof-of-work limit mid-period, or the retargeted value at a boundary.
+/// The Bitcoin mainnet bits required for the next header: previous bits
+/// mid-period, or the retargeted value at a boundary.
 fn expected_bits(c: Chain, prev: blood_spv.Header) -> u32 fails { Error } {
     let height = c.headers.len()
     let interval = c.coin.retarget_interval
