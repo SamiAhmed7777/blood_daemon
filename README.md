@@ -6,7 +6,7 @@ single daemon that runs for any coin it is given a profile for.
 The idea is that the daemon is not forked per chain. A `Coin` profile carries the constants that
 make a chain distinct (genesis hash, proof-of-work limit, address version bytes, ports, block
 spacing, retarget interval), and the same code runs against any profile. Adding a coin means adding
-a profile and its tests, not a fork.
+a profile, a supported consensus-rule engine and its conformance tests, not a fork. A profile alone is not enough to implement a different proof or difficulty algorithm.
 
 ## Status: honest scope
 
@@ -16,11 +16,11 @@ Working and tested today:
 
 - `Coin` profiles for Bitcoin and Litecoin mainnet, with constants checked against the chains' own
   genesis headers
-- a header chain that enforces genesis identity, parent linkage, the profile's proof-of-work limit,
-  and proof-of-work itself
+- a Bitcoin mainnet header chain that enforces configured genesis identity, parent linkage,
+  required difficulty bits, median time past and SHA256d proof-of-work
 
 Since 0.2.0, `append` also enforces the difficulty retarget rule at every retarget boundary and
-median time past once eleven headers exist (via
+median time past from the first post-genesis header (via
 [blood_chain](https://github.com/SamiAhmed7777/blood_chain)).
 
 Not implemented yet (this is why it is not a full node):
@@ -47,16 +47,18 @@ blood_daemon.append(mut c: Chain, move h: blood_spv.Header) -> u64 fails { Error
 blood_daemon.height(c: Chain) -> u64
 blood_daemon.tip(c: Chain) -> Option<blood_spv.Header>
 blood_daemon.coin(c: Chain) -> Coin
+blood_daemon.supports_header_validation(c: Coin) -> bool
 
 pub struct Coin { name, ticker, p2p_port, p2pkh_version, p2sh_version, wif_version,
                   genesis_hash, pow_limit_bits, target_spacing, retarget_interval }
-pub enum Error { BadGenesis { got: str }, NotLinked, BadPow, UnexpectedBits { bits: u32 } }
+pub enum Error { BadGenesis { got: str }, NotLinked, BadPow, UnexpectedBits { bits: u32 },
+                 BadTime { timestamp: u32 }, ChainRule, UnsupportedConsensus }
 ```
 
 ## Tests
 
 ```sh
-blood test    # 9 passed, 0 failed
+blood test --engine vm    # 13 daemon tests; native requires Clang 16+
 blood check   # ok
 blood lint    # 0 findings
 ```
@@ -79,8 +81,12 @@ Real mainnet data:
 - Pre-alpha and unaudited. It validates headers, not payments.
 - Two coins are profiled. Neither Litecoin's legacy P2SH byte (5) nor any testnet/regtest profile
   is covered yet; `p2sh_version` is 50 for Litecoin, which is its modern P2SH byte.
-- Retargeting is not implemented, so the chain will only accept headers at the proof-of-work limit.
-  Any chain past its first difficulty adjustment is out of scope for now.
+- Only the exact built-in Bitcoin mainnet profile supports post-genesis validation. Modified or
+  arbitrary profiles fail closed, including those with a copied BTC ticker or genesis.
+- Bitcoin retargeting is implemented; full historical validation, future-time checks, chainwork
+  comparison, and full block validation still need independent acceptance.
+- MAZA requires its own consensus engine (including historical retarget/PoW/Hive behavior);
+  do not substitute Bitcoin rules. TRI likewise requires its own reference-conformant engine.
 
 ## Related
 

@@ -53,10 +53,8 @@ test "bitcoin headers chain from genesis through block 2" {
     assert coin(c).ticker == "BTC"
 }
 
-test "litecoin genesis is accepted by hash even though it misses its stated target" {
-    // Litecoin's genesis hash starts with 12a765, above the target that its own
-    // bits field (0x1e0ffff0) encodes: it is trusted, not mined. Full nodes
-    // special-case this, and so does append.
+test "litecoin genesis identity is accepted without claiming proof validation" {
+    // SHA256d block ID is not Litecoin's Scrypt proof hash.
     let g = header(LTC_GENESIS)?
     assert !blood_spv.check_pow(g)
     let c = new_chain(move litecoin())
@@ -96,12 +94,11 @@ test "a repeated header is refused" {
 test "bits that differ from the profile limit are refused" {
     let c = new_chain(move bitcoin())
     assert append(mut c, move header(BTC_GENESIS)?)? == 1u64
-    // Block 1 with its bits field altered: retargeting is not implemented, so
-    // the header is refused before its proof-of-work is even checked.
+    // Mid-period bits must equal the previous block's bits.
     let altered = header(BTC_1)?
     altered.bits = 0x1d00fffeu32
     let refused = try { append(mut c, move altered)?; false }
-        catch { Error.UnexpectedBits { bits } => bits == 0x1d00fffeu32, Error.NotLinked => false, Error.BadGenesis { .. } => false, Error.BadPow => false, Error.BadTime { .. } => false, Error.ChainRule => false }
+        catch { Error.UnexpectedBits { bits } => bits == 0x1d00fffeu32, Error.NotLinked => false, Error.BadGenesis { .. } => false, Error.BadPow => false, Error.BadTime { .. } => false, Error.ChainRule => false, Error.UnsupportedConsensus => false }
     assert refused
     assert height(c) == 1u64
 }
@@ -114,7 +111,51 @@ test "a header whose proof-of-work misses the target is refused" {
     let altered = header(BTC_1)?
     altered.nonce = altered.nonce + 1u32
     let refused = try { append(mut c, move altered)?; false }
-        catch { Error.BadPow => true, Error.NotLinked => false, Error.BadGenesis { .. } => false, Error.UnexpectedBits { .. } => false, Error.BadTime { .. } => false, Error.ChainRule => false }
+        catch { Error.BadPow => true, Error.NotLinked => false, Error.BadGenesis { .. } => false, Error.UnexpectedBits { .. } => false, Error.BadTime { .. } => false, Error.ChainRule => false, Error.UnsupportedConsensus => false }
+    assert refused
+    assert height(c) == 1u64
+}
+
+test "unsupported proof engine rejects Litecoin child without mutation" {
+    let c = new_chain(move litecoin())
+    let g = header(LTC_GENESIS)?
+    assert append(mut c, move g)? == 1u64
+    let child = header(LTC_GENESIS)?
+    let old = blood_spv.header_hash(child)
+    child.prev_block = old
+    let refused = try { append(mut c, move child)?; false }
+        catch { Error.UnsupportedConsensus => true, _ => ? }
+    assert refused
+    assert height(c) == 1u64
+}
+
+test "custom profiles cannot inherit Bitcoin validation by ticker or genesis" {
+    let p = bitcoin()
+    p.retarget_interval = 0u64
+    assert !supports_header_validation(p)
+    let c = new_chain(move p)
+    assert append(mut c, move header(BTC_GENESIS)?)? == 1u64
+    let refused = try { append(mut c, move header(BTC_1)?)?; false }
+        catch { Error.UnsupportedConsensus => true, _ => ? }
+    assert refused
+    assert height(c) == 1u64
+}
+
+test "proof engine dispatch is explicit" {
+    assert supports_header_validation(bitcoin())
+    assert !supports_header_validation(litecoin())
+    let p = bitcoin()
+    p.ticker = "MAZA"
+    assert !supports_header_validation(p)
+}
+
+test "early median time past applies immediately after genesis" {
+    let c = new_chain(move bitcoin())
+    assert append(mut c, move header(BTC_GENESIS)?)? == 1u64
+    let child = header(BTC_1)?
+    child.timestamp = header(BTC_GENESIS)?.timestamp
+    let refused = try { append(mut c, move child)?; false }
+        catch { Error.BadTime { timestamp } => timestamp == 1231006505u32, _ => ? }
     assert refused
     assert height(c) == 1u64
 }

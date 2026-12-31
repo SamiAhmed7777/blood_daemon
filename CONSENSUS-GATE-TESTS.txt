@@ -1,0 +1,11 @@
+Blood 0.0.27 (#b574eb11, store vintage #b6a0044a)
+Release archive SHA256 verified: cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a
+Baseline: blood_daemon 87b9f858b2f31a505c9d83e3f7b54017fdf844f1
+Dependency source: blood_spv v0.1.0, blood_chain v0.1.0, uint from Blood v0.0.27.
+Upstream files fetched by tag; uint blobs checked against upstream tree.
+Local workspace resolved the pinned dependencies as workspace members (no library logic changed).
+blood check: ok
+blood lint: 0 findings
+blood test --engine vm: 27 passed, 0 failed; 13 daemon tests (4 new), 14 dependency tests.
+blood test --engine native blood_daemon: 13 refused, 0 executed; Clang 16+ unavailable.
+No network node contacted, no real-chain download, no signing, no changes to reference coin consensus.
